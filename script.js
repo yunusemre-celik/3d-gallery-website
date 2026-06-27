@@ -1,25 +1,30 @@
 gsap.registerPlugin(ScrollTrigger);
 
+/* ── Read config (populated by config.js before this script) ── */
+const cfg = window.STUDIO_CONFIG || {};
+const _arc = cfg.archive || {};
+
 const DEG = Math.PI / 180;
 const PERSPECTIVE = 1600;
-const ITEM_COUNT = 136;
-const TURNS = 1;
-const TILT = 58;
-const ROT_Y = 86;
-const RING_SCALE = 0.88;
-const PARALLAX = 4;
+const ITEM_COUNT  = _arc.itemCount  || 136;
+const TURNS       = _arc.turns      || 1;
+const TILT        = _arc.tilt       || 58;
+const ROT_Y       = _arc.rotY       || 86;
+const RING_SCALE  = _arc.ringScale  || 0.88;
+const PARALLAX    = _arc.parallax   || 4;
 const HOVER_OUT = 16, HOVER_Z = 12, HOVER_SCALE = 1.02, HOVER_DURATION = 0.32;
 const MOBILE_MQ = "(max-width: 768px)";
 const MOBILE_SELECTED_OUT = 8, MOBILE_SELECTED_Z = 2, MOBILE_SELECTED_SCALE = 1.005;
 const MOBILE_TRANSITION = 0.25, MOBILE_FOCUS_ANGLE = -35, MOBILE_DRAG_SPEED = 0.35;
 
-const IMAGES = [
-  "image-1","image-2","image-3","image-4","image-5","image-6",
-  "image-7","image-8","image-9","image-10","image-11","image-12",
-  "image-15","13","14",
-].map((n) => `public/${n}.png`);
+/* Data — config-first, inline fallbacks ensure the site works even without config.js */
+const IMAGES = cfg.images
+  ? cfg.images.map((n) => `${cfg.imageFolder || "public"}/${n}.png`)
+  : ["image-1","image-2","image-3","image-4","image-5","image-6",
+     "image-7","image-8","image-9","image-10","image-11","image-12",
+     "image-15","13","14"].map((n) => `public/${n}.png`);
 
-const PROJECTS = [
+const PROJECTS = cfg.projects || [
   { title:"Duhui Peninsula", category:"Store Design" },
   { title:"Linhe Riverside Mall", category:"Shopping Mall" },
   { title:"Nanshan Showroom", category:"Showroom" },
@@ -37,7 +42,7 @@ const PROJECTS = [
   { title:"Pine Terrace Homes", category:"Residential" },
 ];
 
-const CATEGORIES = [
+const CATEGORIES = cfg.categories || [
   { name:"Shopping Mall", count:42 }, { name:"Showroom", count:12 }, { name:"Sports", count:15 },
   { name:"Store Design", count:12 }, { name:"Transport", count:6 }, { name:"Education", count:9 },
   { name:"Mixed Use", count:31 }, { name:"Cultural", count:13 }, { name:"High Rise", count:18 },
@@ -51,6 +56,8 @@ const items = [];
 let activeCard = null;
 const isMobile = window.matchMedia(MOBILE_MQ).matches;
 let mobileSelectedCard = null, mobileCurrentRotation = 0, mobileTargetRotation = 0;
+let currentLang = localStorage.getItem("studio_lang") || (cfg.defaultLang || "EN");
+let openPanel = null;
 
 const scene = document.querySelector(".scene");
 const gallery = document.getElementById("gallery");
@@ -292,9 +299,11 @@ function onResize() {
 }
 
 function init() {
+  applyTheme();          // apply CSS colour tokens from config
+  applyConfig();         // apply brand/hero/corners/lang from config
   initLoader();
   computeGeometry();
-  buildGallery();      // <-- runs for BOTH desktop AND mobile (BUG 2 fix)
+  buildGallery();        // <-- runs for BOTH desktop AND mobile (BUG 2 fix)
   setupItems();
   updateRing();
   gsap.set(gallery, { rotationX: TILT });
@@ -305,12 +314,238 @@ function init() {
     scene.addEventListener("pointermove", onPointerMove);
     scene.addEventListener("pointerleave", () => setActive(null));
   }
+  initPanels();          // wire up Info / Contact panels
+  initLanguage();        // wire up EN / TR toggle
   requestAnimationFrame(onResize);
   setTimeout(onResize, 300);
   window.addEventListener("load", onResize);
   let rt;
   window.addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(onResize, 150); });
   window.matchMedia(MOBILE_MQ).addEventListener("change", () => location.reload());
+}
+
+/* ================================================================
+   CONFIG APPLY — theme colours + DOM content from config.js
+================================================================ */
+function applyTheme() {
+  const t = cfg.theme || {};
+  if (t.bg)    document.documentElement.style.setProperty("--bg",    t.bg);
+  if (t.ink)   document.documentElement.style.setProperty("--ink",   t.ink);
+  if (t.muted) document.documentElement.style.setProperty("--muted", t.muted);
+}
+
+function applyConfig() {
+  // Brand name
+  const brandEl = document.querySelector(".brand");
+  if (brandEl && cfg.brand) {
+    brandEl.innerHTML = `${cfg.brand}<span class="brand-dot">${cfg.brandSymbol || "®"}</span>`;
+  }
+  // Apply language (updates all labelled elements)
+  setLanguage(currentLang);
+}
+
+/* ================================================================
+   LANGUAGE TOGGLE
+================================================================ */
+function t(key, lang) {
+  /* Helper: resolve a dot-path key in the translations[lang] object,
+     falling back to the matching cfg key if not found. */
+  if (!lang || lang === "EN") return null;
+  const tr = (cfg.translations || {})[lang] || {};
+  return key.split(".").reduce((o, k) => (o && o[k] !== undefined ? o[k] : null), tr);
+}
+
+function setLanguage(lang) {
+  currentLang = lang;
+  try { localStorage.setItem("studio_lang", lang); } catch (_) {}
+
+  // Update toggle button states
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.lang === lang);
+  });
+
+  // Nav labels
+  const navLinks = document.querySelectorAll(".nav a");
+  navLinks.forEach((link, i) => {
+    const navCfg = cfg.nav && cfg.nav[i];
+    const trNav  = t("nav", lang);
+    const label  = (trNav && trNav[i]) || (navCfg && navCfg.label) || link.textContent;
+    link.textContent = label;
+  });
+
+  // Hero (desktop centre)
+  const heroCfg   = cfg.hero || {};
+  const heroEyebrow = t("hero.eyebrow", lang) || heroCfg.eyebrow || "";
+  const heroTitle   = t("hero.title",   lang) || heroCfg.title   || ["We are ", "STUDIO."];
+  const heroSub     = t("hero.subtitle",lang) || heroCfg.subtitle || "";
+  const eyebrowEl = document.querySelector(".center-eyebrow");
+  const titleEl   = document.querySelector(".center-title");
+  const subEl     = document.querySelector(".center-sub");
+  if (eyebrowEl) eyebrowEl.textContent = heroEyebrow;
+  if (titleEl)   titleEl.innerHTML = `${heroTitle[0]}<em>${heroTitle[1]}</em>`;
+  if (subEl)     subEl.textContent = heroSub;
+
+  // Corners
+  const cornersCfg = cfg.corners || {};
+  const trLeft  = t("corners.left",  lang) || cornersCfg.left  || "Filter Projects +";
+  const trRight = t("corners.right", lang) || cornersCfg.right || "Grid view +";
+  const cLeft  = document.querySelector(".corner--left");
+  const cRight = document.querySelector(".corner--right");
+  if (cLeft)  cLeft.textContent  = trLeft;
+  if (cRight) cRight.textContent = trRight;
+
+  // Mobile view label
+  const mpView = document.querySelector(".mp-view");
+  if (mpView) {
+    const label = t("mobileViewLabel", lang) || cfg.mobileViewLabel || "View project +";
+    mpView.innerHTML = `${label}`;
+  }
+
+  // Re-render open panels in new language
+  renderInfoPanel();
+  renderContactPanel();
+}
+
+function initLanguage() {
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setLanguage(btn.dataset.lang));
+  });
+  setLanguage(currentLang); // apply saved / default language on load
+}
+
+/* ================================================================
+   SLIDE-IN PANELS (Info / Contact)
+================================================================ */
+function openPanelById(id) {
+  if (openPanel) closePanels(false);
+  const panel = document.getElementById(id);
+  if (!panel) return;
+  openPanel = panel;
+  panel.classList.add("is-open");
+  document.getElementById("panelBackdrop").classList.add("is-open");
+}
+
+function closePanels() {
+  if (openPanel) { openPanel.classList.remove("is-open"); openPanel = null; }
+  const bd = document.getElementById("panelBackdrop");
+  if (bd) bd.classList.remove("is-open");
+}
+
+function renderInfoPanel() {
+  const body = document.getElementById("infoPanelBody");
+  if (!body) return;
+  const base = cfg.info || {};
+  const ov   = (cfg.translations && cfg.translations[currentLang] && cfg.translations[currentLang].info) || {};
+  const info = Object.assign({}, base, ov, {
+    description: ov.description || base.description || [],
+    services:    ov.services    || base.services    || [],
+    team:        base.team      || [],
+    awards:      ov.awards      || base.awards      || [],
+  });
+  body.innerHTML = `
+    <h2 class="panel-heading">${info.heading || "About"}</h2>
+    <p class="panel-founded">${info.founded || ""}</p>
+
+    <div class="info-section">
+      <div class="info-label">Practice</div>
+      ${(info.description).map((p) => `<p class="info-text">${p}</p>`).join("")}
+      ${info.philosophy ? `<p class="info-philosophy">&#8220;${info.philosophy}&#8221;</p>` : ""}
+    </div>
+
+    ${info.services.length ? `
+    <div class="info-section">
+      <div class="info-label">Services</div>
+      <div class="info-services">${info.services.map((s) => `<span class="info-service-tag">${s}</span>`).join("")}</div>
+    </div>` : ""}
+
+    ${info.team.length ? `
+    <div class="info-section">
+      <div class="info-label">Team</div>
+      <div class="info-grid">
+        ${info.team.map((m) => `
+          <div class="info-team-member">
+            <div class="info-team-name">${m.name}</div>
+            <div class="info-team-role">${m.role}</div>
+          </div>`).join("")}
+      </div>
+    </div>` : ""}
+
+    ${info.awards.length ? `
+    <div class="info-section">
+      <div class="info-label">Recognition</div>
+      ${info.awards.map((a) => `
+        <div class="info-award">
+          <span class="info-award-year">${a.year}</span>
+          <span class="info-award-title">${a.title}</span>
+        </div>`).join("")}
+    </div>` : ""}
+  `;
+}
+
+function renderContactPanel() {
+  const body = document.getElementById("contactPanelBody");
+  if (!body) return;
+  const base    = cfg.contact || {};
+  const ov      = (cfg.translations && cfg.translations[currentLang] && cfg.translations[currentLang].contact) || {};
+  const contact = Object.assign({}, base, ov, { offices: base.offices || [], social: base.social || [] });
+  body.innerHTML = `
+    <h2 class="panel-heading">${contact.heading || "Contact"}</h2>
+    <p class="contact-intro">${contact.intro || ""}</p>
+
+    ${contact.offices.length ? `
+    <div class="info-section">
+      <div class="info-label">Offices</div>
+      <div class="contact-offices">
+        ${contact.offices.map((o) => `
+          <div class="contact-office">
+            <div class="contact-city">${o.city}</div>
+            <p class="contact-address">${o.address || ""}</p>
+            ${o.phone ? `<a class="contact-phone" href="tel:${o.phone.replace(/\s/g,"")}">${o.phone}</a>` : ""}
+            ${o.email ? `<a class="contact-email" href="mailto:${o.email}">${o.email}</a>` : ""}
+          </div>`).join("")}
+      </div>
+    </div>` : ""}
+
+    ${(contact.newBusiness || contact.press) ? `
+    <div class="info-section">
+      <div class="info-label">Enquiries</div>
+      ${contact.newBusiness ? `<div class="contact-link-row"><div class="contact-link-label">New Business</div><a class="contact-link" href="mailto:${contact.newBusiness}">${contact.newBusiness}</a></div>` : ""}
+      ${contact.press       ? `<div class="contact-link-row"><div class="contact-link-label">Press</div><a class="contact-link" href="mailto:${contact.press}">${contact.press}</a></div>` : ""}
+    </div>` : ""}
+
+    ${contact.social.length ? `
+    <div class="info-section">
+      <div class="info-label">Follow</div>
+      <div class="contact-socials">
+        ${contact.social.map((s) => `<a class="contact-social" href="${s.url}" target="_blank" rel="noopener">${s.label}</a>`).join("")}
+      </div>
+    </div>` : ""}
+  `;
+}
+
+function initPanels() {
+  // Render content now so it's ready when opened
+  renderInfoPanel();
+  renderContactPanel();
+
+  // Nav link clicks
+  document.querySelectorAll(".nav a[data-panel]").forEach((link) => {
+    const panelName = link.dataset.panel;
+    if (!panelName) return;
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (panelName === "info")    { renderInfoPanel();    openPanelById("infoPanel");    }
+      if (panelName === "contact") { renderContactPanel(); openPanelById("contactPanel"); }
+    });
+  });
+
+  // Close buttons
+  document.getElementById("infoPanelClose")   ?.addEventListener("click", closePanels);
+  document.getElementById("contactPanelClose") ?.addEventListener("click", closePanels);
+  document.getElementById("panelBackdrop")     ?.addEventListener("click", closePanels);
+
+  // Escape key
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanels(); });
 }
 
 window.addEventListener("DOMContentLoaded", init);

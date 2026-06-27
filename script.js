@@ -57,7 +57,9 @@ let activeCard = null;
 const isMobile = window.matchMedia(MOBILE_MQ).matches;
 let mobileSelectedCard = null, mobileCurrentRotation = 0, mobileTargetRotation = 0;
 let currentLang = localStorage.getItem("studio_lang") || (cfg.defaultLang || "EN");
-let openPanel = null;
+let openPanel = null, openPanelName = null;
+const activeFilters = new Set();
+let isGridView = false;
 
 const scene = document.querySelector(".scene");
 const gallery = document.getElementById("gallery");
@@ -92,15 +94,19 @@ function computeGeometry() {
 
 function angleOf(card) { return card.index * INC - 90 + ringRot + introOffset; }
 function depthOpacity(rotZdeg) { const back = Math.cos(rotZdeg * DEG); return 1 - (back + 1) * 0.25; }
+function filteredOpacity(card) {
+  if (activeFilters.size === 0) return card.depth;
+  return activeFilters.has(card.project.category) ? card.depth : card.depth * 0.08;
+}
 
 function placeResting(card) {
   const rotZ = angleOf(card); card.depth = depthOpacity(rotZ);
-  gsap.set(card.el, { rotationZ: rotZ }); gsap.set(card.cardEl, { opacity: card.depth });
+  gsap.set(card.el, { rotationZ: rotZ }); gsap.set(card.cardEl, { opacity: filteredOpacity(card) });
 }
 function updateRing() {
   for (const card of items) {
     const rotZ = angleOf(card); card.depth = depthOpacity(rotZ);
-    gsap.set(card.el, { rotationZ: rotZ }); gsap.set(card.cardEl, { opacity: card.depth });
+    gsap.set(card.el, { rotationZ: rotZ }); gsap.set(card.cardEl, { opacity: filteredOpacity(card) });
   }
 }
 
@@ -316,6 +322,8 @@ function init() {
   }
   initPanels();          // wire up Info / Contact panels
   initLanguage();        // wire up EN / TR toggle
+  initFilter();          // wire up Filter Projects button
+  initGridView();        // wire up Grid view button
   requestAnimationFrame(onResize);
   setTimeout(onResize, 300);
   window.addEventListener("load", onResize);
@@ -416,19 +424,22 @@ function initLanguage() {
 /* ================================================================
    SLIDE-IN PANELS (Info / Contact)
 ================================================================ */
-function openPanelById(id) {
-  if (openPanel) closePanels(false);
+function openPanelById(id, panelName) {
+  if (openPanel) closePanels();
   const panel = document.getElementById(id);
   if (!panel) return;
   openPanel = panel;
+  openPanelName = panelName || null;
   panel.classList.add("is-open");
   document.getElementById("panelBackdrop").classList.add("is-open");
+  setNavActive(panelName);
 }
 
 function closePanels() {
-  if (openPanel) { openPanel.classList.remove("is-open"); openPanel = null; }
+  if (openPanel) { openPanel.classList.remove("is-open"); openPanel = null; openPanelName = null; }
   const bd = document.getElementById("panelBackdrop");
   if (bd) bd.classList.remove("is-open");
+  setNavActive(null);
 }
 
 function renderInfoPanel() {
@@ -534,8 +545,8 @@ function initPanels() {
     if (!panelName) return;
     link.addEventListener("click", (e) => {
       e.preventDefault();
-      if (panelName === "info")    { renderInfoPanel();    openPanelById("infoPanel");    }
-      if (panelName === "contact") { renderContactPanel(); openPanelById("contactPanel"); }
+      if (panelName === "info")    { renderInfoPanel();    openPanelById("infoPanel",    "info");    }
+      if (panelName === "contact") { renderContactPanel(); openPanelById("contactPanel", "contact"); }
     });
   });
 
@@ -546,6 +557,146 @@ function initPanels() {
 
   // Escape key
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanels(); });
+}
+
+/* ================================================================
+   NAV ACTIVE STATE MANAGEMENT
+================================================================ */
+function setNavActive(panelName) {
+  document.querySelectorAll(".nav a").forEach((link, i) => {
+    const navCfg = cfg.nav && cfg.nav[i];
+    const panel  = navCfg ? navCfg.panel : null;
+    // No panel open → Projects (index 0) is active; panel open → matching link is active
+    const isActive = !panelName ? i === 0 : panel === panelName;
+    link.classList.toggle("is-active", isActive);
+  });
+}
+
+/* ================================================================
+   FILTER PROJECTS
+================================================================ */
+function filteredItems() {
+  if (activeFilters.size === 0) return items;
+  return items.filter((c) => activeFilters.has(c.project.category));
+}
+
+function toggleFilter(catName) {
+  if (activeFilters.has(catName)) activeFilters.delete(catName);
+  else activeFilters.add(catName);
+  updateRing();                         // re-draw ring with new opacities
+  if (isGridView) buildGridItems();     // refresh grid if open
+  buildFilterPanel();                   // re-render chips (new active states)
+}
+
+function updateFilterBadge() {
+  const btn = document.querySelector(".corner--left");
+  if (!btn) return;
+  const count  = activeFilters.size;
+  const trLeft = t("corners.left", currentLang) || (cfg.corners && cfg.corners.left) || "Filter Projects +";
+  if (count > 0) {
+    btn.innerHTML = `${trLeft.replace(" +", "")} <span class="filter-badge">${count}</span>`;
+  } else {
+    btn.textContent = trLeft;
+  }
+}
+
+function buildFilterPanel() {
+  const body = document.getElementById("filterPanelBody");
+  if (!body) return;
+  const cats  = cfg.categories || CATEGORIES;
+  const count = activeFilters.size;
+  body.innerHTML = `
+    <div class="filter-header">
+      <span class="filter-status">${count > 0 ? `${count} filter${count > 1 ? "s" : ""} active` : "Showing all categories"}</span>
+      ${count > 0 ? `<button class="filter-clear" id="filterClearBtn">Clear all</button>` : ""}
+    </div>
+    <div class="filter-chips">
+      ${cats.map((cat) => `
+        <button class="filter-chip${activeFilters.has(cat.name) ? " is-active" : ""}"
+                data-cat="${cat.name}" type="button">
+          <span class="filter-chip-name">${cat.name}</span>
+          <span class="filter-chip-count">${cat.count}</span>
+        </button>`).join("")}
+    </div>
+  `;
+  // Wire chips
+  body.querySelectorAll(".filter-chip").forEach((chip) => {
+    chip.addEventListener("click", () => toggleFilter(chip.dataset.cat));
+  });
+  // Wire clear
+  document.getElementById("filterClearBtn")?.addEventListener("click", () => {
+    activeFilters.clear(); updateRing();
+    if (isGridView) buildGridItems();
+    buildFilterPanel();
+    updateFilterBadge();
+  });
+  updateFilterBadge();
+}
+
+function initFilter() {
+  buildFilterPanel();
+  const btn = document.querySelector(".corner--left");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      buildFilterPanel();
+      openPanelById("filterPanel", null); // filter panel doesn't change nav active
+    });
+  }
+  document.getElementById("filterPanelClose")?.addEventListener("click", closePanels);
+}
+
+/* ================================================================
+   GRID VIEW
+================================================================ */
+function buildGridItems() {
+  const body = document.getElementById("gridBody");
+  if (!body) return;
+  const visible = filteredItems();
+  // Update count display
+  const countEl = document.getElementById("gridCount");
+  if (countEl) countEl.textContent = visible.length;
+  // Build grid
+  body.innerHTML = visible.map((card, i) => `
+    <div class="grid-item">
+      <div class="grid-item-img">
+        <img src="${card.img}" alt="${card.project.title}" loading="lazy" />
+      </div>
+      <div class="grid-item-meta">
+        <span class="grid-item-cat">${card.project.category}</span>
+        <span class="grid-item-num">${String(i + 1).padStart(2, "0")}</span>
+      </div>
+      <h3 class="grid-item-title">${card.project.title}</h3>
+    </div>`).join("");
+}
+
+function openGridView() {
+  isGridView = true;
+  buildGridItems();
+  document.getElementById("gridView").classList.add("is-open");
+  document.body.classList.add("grid-open");
+  const btn = document.querySelector(".corner--right");
+  if (btn) btn.innerHTML = "Ring view &#8592;";
+}
+
+function closeGridView() {
+  isGridView = false;
+  document.getElementById("gridView").classList.remove("is-open");
+  document.body.classList.remove("grid-open");
+  const btn = document.querySelector(".corner--right");
+  if (btn) {
+    const label = t("corners.right", currentLang) || (cfg.corners && cfg.corners.right) || "Grid view +";
+    btn.textContent = label;
+  }
+}
+
+function initGridView() {
+  const cornerRight = document.querySelector(".corner--right");
+  if (cornerRight) {
+    cornerRight.addEventListener("click", () => {
+      if (isGridView) closeGridView(); else openGridView();
+    });
+  }
+  document.getElementById("gridClose")?.addEventListener("click", closeGridView);
 }
 
 window.addEventListener("DOMContentLoaded", init);

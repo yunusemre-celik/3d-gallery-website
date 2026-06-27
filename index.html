@@ -83,6 +83,24 @@
     <!-- Dim overlay behind open panels -->
     <div class="panel-backdrop" id="panelBackdrop"></div>
 
+    <!-- Filter Projects panel (slides from left) -->
+    <div class="panel panel--left" id="filterPanel" role="dialog" aria-modal="true" aria-label="Filter Projects">
+      <div class="panel-head">
+        <span class="panel-brand">Filter Projects</span>
+        <button class="panel-close" id="filterPanelClose" type="button" aria-label="Close">&#x2715;</button>
+      </div>
+      <div class="panel-body" id="filterPanelBody"></div>
+    </div>
+
+    <!-- Grid view full-screen overlay -->
+    <div class="grid-view" id="gridView">
+      <div class="grid-view-head">
+        <div class="grid-view-meta">Archive &mdash; <span id="gridCount">136</span> works</div>
+        <button class="grid-view-close" id="gridClose" type="button">Ring view &#8592;</button>
+      </div>
+      <div class="grid-body" id="gridBody"></div>
+    </div>
+
     <script src="config.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
